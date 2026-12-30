@@ -1,4 +1,4 @@
-name: Check durable memory fallback with real gems
+name: Verify configuration precedence and server lists
 on:
   push:
     branches: [checks/board-and-cli]
@@ -17,29 +17,16 @@ jobs:
         with:
           ruby-version: '4.0'
       - run: bundle install --jobs 4 --retry 2
-      - name: Check shared tools and both error paths
-        run: |
-          trap 'tail -n 60 test_output.txt || true' EXIT
-          bundle exec ruby -Ilib -Itest test/aia/durable_memory_test.rb -n '/unreachable_database|runtime_error_while_loading/'
-          grep -Eq '2 tests, [1-9][0-9]* assertions' test_output.txt
-          bundle exec ruby -e 'require "shared_tools"; SharedTools.load_all_tools; puts SharedTools.tools.size'
-      - name: Check live settings and cache wiring
+      - name: Run configuration and MCP tests
         env:
           OPENAI_API_KEY: test-only-placeholder
           OPENAI_API_BASE: http://127.0.0.1:1
         run: |
-          trap 'tail -n 60 test_output.txt || true' EXIT
-          bundle exec ruby -Ilib -Itest -e 'ARGV.dup.each { |f| ARGV.delete(f); require_relative f }' test/aia/spawn_handler_test.rb test/aia/robot_sync_test.rb
-          tail -n 5 test_output.txt
-          bundle exec ruby -Ilib -Itest test/aia/learnings_wiring_test.rb -n /test_without_learnings/
-          tail -n 8 test_output.txt
-          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/config*_test.rb", "test/aia/config/*_test.rb"].sort.each { |f| require_relative f }'
-      - name: Exercise real HTM with a missing PostgreSQL socket
-        if: always()
-        shell: bash
+          trap 'tail -n 90 test_output.txt || true' EXIT
+          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/config*_test.rb", "test/aia/config/*_test.rb", "test/aia/mcp*_test.rb", "test/aia/*dump*_test.rb"].uniq.sort.each { |f| require_relative f }'
+      - name: Check the JSON setting with the CLI
         run: |
-          t=$(mktemp -d)
-          export BUNDLE_GEMFILE="$t/Gemfile" BUNDLE_PATH="$t/bundle"
-          printf '%s\n' "source 'https://rubygems.org'" "gem 'robot_lab-durable', '0.6.1'" "gem 'htm', '0.3.0'" "gem 'ostruct'" > "$BUNDLE_GEMFILE"
-          bundle install --jobs 4 --retry 2
-          bundle exec ruby -Ilib .github/check-durable.rb
+          export AIA_MCP_SERVERS='[{"name":"catalog","command":"catalog-mcp"}]'
+          bundle exec ruby bin/aia --dump /tmp/config-test.yml
+          bundle exec ruby -ryaml -e 'config=YAML.load_file("/tmp/config-test.yml"); p config["mcp_servers"]; abort unless config["mcp_servers"].first["name"]=="catalog"'
+          if AIA_MCP_SERVERS='not-json' bundle exec ruby bin/aia --dump /tmp/config-bad.yml; then exit 1; fi
