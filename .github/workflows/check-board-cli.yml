@@ -1,4 +1,4 @@
-name: Compare AIA test outcomes before and after
+name: Check specialist caching and durable memory startup
 on:
   push:
     branches: [checks/board-and-cli]
@@ -17,7 +17,24 @@ jobs:
         with:
           ruby-version: '4.0'
       - run: bundle install --jobs 4 --retry 2
+      - name: Exercise specialist and startup regressions
+        env:
+          OPENAI_API_KEY: test-only-placeholder
+          OPENAI_API_BASE: http://127.0.0.1:1
+        run: |
+          trap 'tail -n 65 test_output.txt || true' EXIT
+          bundle exec ruby -Ilib -Itest -e 'ARGV.dup.each { |f| ARGV.delete(f); require_relative f }' \
+            test/aia/spawn_handler_test.rb test/aia/robot_sync_test.rb
+          tail -n 6 test_output.txt
+          bundle exec ruby -Ilib -Itest test/aia/durable_memory_test.rb -n '/unavailable|unreachable|database|probe|load_error|broken|fails|failure|refused|not_usable|cannot|not_loaded|backend|not_reach/'
+          grep -Eq '[1-9][0-9]* tests, [1-9][0-9]* assertions' test_output.txt
+      - name: Check versions and examples
+        run: |
+          for f in examples/{11,16,18,26,29,30}_*.sh; do bash -n "$f"; done
+          bundle list | grep -E 'robot_lab |ruby_llm |shared_tools |reline '
+          bundle exec ruby -e 'require "shared_tools"; puts ObjectSpace.each_object(Class).count { |c| c < RubyLLM::Tool }'
       - name: Compare test failures on the same runner
+        if: always()
         env:
           OPENAI_API_KEY: test-only-placeholder
           OPENAI_API_BASE: http://127.0.0.1:1
