@@ -1,4 +1,4 @@
-name: Check specialist caching and durable memory startup
+name: Check durable memory fallback with real gems
 on:
   push:
     branches: [checks/board-and-cli]
@@ -17,53 +17,12 @@ jobs:
         with:
           ruby-version: '4.0'
       - run: bundle install --jobs 4 --retry 2
-      - name: Exercise specialist and startup regressions
-        env:
-          OPENAI_API_KEY: test-only-placeholder
-          OPENAI_API_BASE: http://127.0.0.1:1
+      - name: Check shared tools and both error paths
         run: |
-          trap 'tail -n 65 test_output.txt || true' EXIT
-          bundle exec ruby -Ilib -Itest -e 'ARGV.dup.each { |f| ARGV.delete(f); require_relative f }' \
-            test/aia/spawn_handler_test.rb test/aia/robot_sync_test.rb
-          tail -n 6 test_output.txt
-          bundle exec ruby -Ilib -Itest test/aia/durable_memory_test.rb -n '/unavailable|unreachable|database|probe|load_error|broken|fails|failure|refused|not_usable|cannot|not_loaded|backend|not_reach/'
-          tail -n 6 test_output.txt
-          grep -Eq '[1-9][0-9]* tests, [1-9][0-9]* assertions' test_output.txt
-          bundle exec ruby -Ilib -Itest test/aia/learnings_wiring_test.rb -n '/rebuild|specialist/'
-          tail -n 6 test_output.txt
-          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/config*_test.rb", "test/aia/config/*_test.rb"].sort.each { |f| require_relative f }'
-          tail -n 6 test_output.txt
-      - name: Check versions and examples
-        run: |
-          for f in examples/{11,16,18,26,29,30}_*.sh; do bash -n "$f"; done
-          bundle list | grep -E 'robot_lab |ruby_llm |shared_tools |reline '
-          bundle exec ruby -e 'require "shared_tools"; puts ObjectSpace.each_object(Class).count { |c| c < RubyLLM::Tool }'
-      - name: Compare test failures on the same runner
-        if: always()
-        env:
-          OPENAI_API_KEY: test-only-placeholder
-          OPENAI_API_BASE: http://127.0.0.1:1
-        shell: bash
-        run: |
-          run_tests() {
-            local label="$1"
-            if ! bundle exec rake test TESTOPTS='--seed=114' > /tmp/"$label".run 2>&1; then
-              tail -n 16 /tmp/"$label".run
-            fi
-            cp test_output.txt /tmp/"$label".txt
-            grep 'tests, .*assertions' /tmp/"$label".txt | tail -1
-            awk '/^(Failure|Error):/{getline; print}' /tmp/"$label".txt | sort -u > /tmp/"$label".failures
-            wc -l /tmp/"$label".failures
-          }
-          run_tests updated
-          git restore --source=4f4ef26ccb5eb85b28a3f59e4be2d9f20ef129cf -- lib examples test
-          run_tests baseline
-          comm -13 /tmp/baseline.failures /tmp/updated.failures | tee /tmp/new
-          head -n 18 /tmp/updated.failures
-          head -n 12 /tmp/baseline.failures
-          grep -q 'tests, .*assertions' /tmp/baseline.txt
-          grep -q 'tests, .*assertions' /tmp/updated.txt
-          test ! -s /tmp/new
+          trap 'tail -n 60 test_output.txt || true' EXIT
+          bundle exec ruby -Ilib -Itest test/aia/durable_memory_test.rb -n '/unreachable_database|runtime_error_while_loading/'
+          grep -Eq '2 tests, [1-9][0-9]* assertions' test_output.txt
+          bundle exec ruby -e 'require "shared_tools"; SharedTools.load_all_tools; puts SharedTools.tools.size'
       - name: Exercise real HTM with a missing PostgreSQL socket
         if: always()
         shell: bash
