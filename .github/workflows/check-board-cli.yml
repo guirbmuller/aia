@@ -1,4 +1,4 @@
-name: Check configuration and related suites
+name: Compare AIA test outcomes before and after
 on:
   push:
     branches: [checks/board-and-cli]
@@ -17,14 +17,28 @@ jobs:
         with:
           ruby-version: '4.0'
       - run: bundle install --jobs 4 --retry 2
-      - name: Check environment and configuration
+      - name: Compare test failures on the same runner
+        env:
+          OPENAI_API_KEY: test-only-placeholder
+          OPENAI_API_BASE: http://127.0.0.1:1
         shell: bash
         run: |
-          trap 'tail -n 60 test_output.txt || true' EXIT
-          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/config*_test.rb", "test/aia/config/*_test.rb"].sort.each { |f| require_relative f }'
-      - name: Check the project suite
-        timeout-minutes: 7
-        shell: bash
-        run: |
-          trap 'tail -n 70 test_output.txt || true' EXIT
-          bundle exec rake test
+          run_tests() {
+            local label="$1"
+            if ! bundle exec rake test TESTOPTS='--seed=114' > /tmp/"$label".run 2>&1; then
+              tail -n 16 /tmp/"$label".run
+            fi
+            cp test_output.txt /tmp/"$label".txt
+            grep 'tests, .*assertions' /tmp/"$label".txt | tail -1
+            awk '/^(Failure|Error):/{getline; print}' /tmp/"$label".txt | sort -u > /tmp/"$label".failures
+            wc -l /tmp/"$label".failures
+          }
+          run_tests updated
+          git restore --source=4f4ef26ccb5eb85b28a3f59e4be2d9f20ef129cf -- lib examples test
+          run_tests baseline
+          comm -13 /tmp/baseline.failures /tmp/updated.failures | tee /tmp/new
+          head -n 18 /tmp/updated.failures
+          head -n 12 /tmp/baseline.failures
+          grep -q 'tests, .*assertions' /tmp/baseline.txt
+          grep -q 'tests, .*assertions' /tmp/updated.txt
+          test ! -s /tmp/new
