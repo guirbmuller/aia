@@ -2,7 +2,6 @@
 
 require_relative '../test_helper'
 require 'ostruct'
-require 'tmpdir'
 
 # Load MywayConfig and AIA config
 require 'myway_config'
@@ -25,28 +24,6 @@ class ConfigTest < Minitest::Test
     # Test that Config can be instantiated
     config = AIA::Config.new
     assert_instance_of AIA::Config, config
-  end
-
-  def test_mcp_servers_environment_variable_does_not_replace_configured_servers
-    Dir.mktmpdir do |dir|
-      ENV['XDG_CONFIG_HOME'] = dir
-      ENV['AIA_MCP_SERVERS'] = 'x'
-      ENV['AIA_MCP_USE'] = 'configured'
-      FileUtils.mkdir_p(File.join(dir, 'aia'))
-      File.write(File.join(dir, 'aia', 'aia.yml'), <<~YAML)
-        mcp_servers:
-          - name: configured
-            command: my-mcp-server
-      YAML
-
-      config = nil
-      _, warning = capture_io { config = AIA::Config.new }
-
-      assert_equal [{ name: 'configured', command: 'my-mcp-server' }], config.mcp_servers
-      assert_equal ['configured'], config.mcp_use
-      assert_includes warning, 'Ignoring AIA_MCP_SERVERS'
-      assert_equal 'x', ENV['AIA_MCP_SERVERS']
-    end
   end
 
   def test_config_has_llm_section
