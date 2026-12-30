@@ -1,4 +1,4 @@
-name: Check memory, usage tables and chat settings
+name: Check configuration and related suites
 on:
   push:
     branches: [checks/board-and-cli]
@@ -17,10 +17,14 @@ jobs:
         with:
           ruby-version: '4.0'
       - run: bundle install --jobs 4 --retry 2
-      - name: Check affected suites
+      - name: Check environment and configuration
         shell: bash
         run: |
-          trap 'tail -n 90 test_output.txt || true' EXIT
-          bundle exec ruby -Ilib -Itest -e 'ARGV.dup.each { |f| ARGV.delete(f); require_relative f }' \
-            test/aia/debate_handler_test.rb test/aia/special_handlers_test.rb \
-            test/aia/network_memory_manager_test.rb test/aia/display_metrics_test.rb test/aia/robot_sync_test.rb
+          trap 'tail -n 60 test_output.txt || true' EXIT
+          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/config*_test.rb", "test/aia/config/*_test.rb"].sort.each { |f| require_relative f }'
+      - name: Check the project suite
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          trap 'tail -n 70 test_output.txt || true' EXIT
+          bundle exec rake test
