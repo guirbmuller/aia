@@ -1,0 +1,40 @@
+name: Check CLI tools and Foreman
+on:
+  push:
+    branches: [checks/board-and-cli]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+      - run: bundle install --jobs 4 --retry 2
+      - name: Run affected tests
+        shell: bash
+        run: |
+          trap 'tail -n 90 test_output.txt || true' EXIT
+          bundle exec ruby -Ilib -Itest -e 'ARGV.dup.each { |f| ARGV.delete(f); require_relative f }' \
+            test/aia/cli_help_analyzer_tool_test.rb test/aia/prompt_handler_coverage_test.rb \
+            test/aia/learning_report_test.rb test/aia/provider_registry_test.rb \
+            test/aia/config/cli_parser_list_providers_test.rb \
+            test/aia/tools/delegate_to_foreman_tool_test.rb test/aia/tools/task_board_tool_test.rb \
+            test/aia/lazy_loaded_requires_test.rb
+      - name: Check the regression cases against the original library
+        shell: bash
+        run: |
+          git restore --source=4f4ef26ccb5eb85b28a3f59e4be2d9f20ef129cf -- lib
+          if bundle exec ruby -Ilib -Itest -e 'ARGV.dup.each { |f| ARGV.delete(f); require_relative f }' \
+            test/aia/cli_help_analyzer_tool_test.rb test/aia/tools/task_board_tool_test.rb \
+            test/aia/tools/delegate_to_foreman_tool_test.rb; then
+            echo "Tests unexpectedly passed against the pre-fix library"
+            exit 1
+          fi
+          tail -n 100 test_output.txt
