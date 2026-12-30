@@ -2,9 +2,9 @@
 
 Environment variables let you set aia's options per shell, per project (with a tool like direnv) or per command, without touching a config file. They also carry your provider API keys.
 
-## Setting any config key: `AIA_*`
+## Setting config keys with `AIA_*`
 
-Every key in the configuration can be set with an environment variable. Take the key's dotted path, write it in capitals, join the levels with `__` (two underscores), and put `AIA_` in front:
+To name an environment variable, capitalize the config key, replace dots with `__` (two underscores), and prefix it with `AIA_`.
 
 | Config key | Environment variable |
 |---|---|
@@ -17,7 +17,7 @@ Every key in the configuration can be set with an environment variable. Take the
 | `learnings.enabled` | `AIA_LEARNINGS__ENABLED` |
 | `require_libs` | `AIA_REQUIRE_LIBS` |
 
-[Configuration Keys](../reference/config-keys.md) lists the variable for every key.
+[Configuration Keys](../reference/config-keys.md) lists the supported variables. Define `mcp_servers` in a config file or add servers with `--mcp FILE`. AIA warns and ignores `AIA_MCP_SERVERS`.
 
 ```bash
 # for one command
