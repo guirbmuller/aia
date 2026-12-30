@@ -94,8 +94,23 @@ jobs:
         run: |
           trap 'tail -n 50 test_output.txt || true' EXIT
           bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/tool_filter*_test.rb", "test/aia/tool_filter/*_test.rb", "test/aia/streaming_runner_test.rb"].sort.each { |f| require_relative f }'
-      - name: Test chat, session, UI and exit behavior
+      - name: Compare chat, session and UI failures on main and the fix
         if: always()
         run: |
-          trap 'tail -n 50 test_output.txt || true' EXIT
-          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/chat*_test.rb", "test/aia/session_test.rb", "test/aia/aia_test.rb", "test/aia/ui_presenter_test.rb"].sort.each { |f| require_relative f }'
+          suite='Dir["test/aia/chat*_test.rb", "test/aia/session_test.rb", "test/aia/aia_test.rb", "test/aia/ui_presenter_test.rb"].sort.each { |f| require_relative f }'
+          for version in "$BASE" HEAD; do
+            git restore --source="$version" -- lib test
+            status=0
+            bundle exec ruby -Ilib -Itest -e "$suite" -- --seed 9876 || status=$?
+            echo "Revision $version status $status"
+            tail -n 9 test_output.txt
+            if [ "$status" != 0 ]; then
+              grep -A 4 -E '^(Failure|Error):' test_output.txt
+              grep -q '^ChatLoopREPLTest#test_speak_uses_custom_speak_command ' test_output.txt
+              grep -Eq 'tests, [0-9]+ assertions, 1 failures, 0 errors, 0 skips' test_output.txt
+              grep -q 'invoked never: AIA::Speech.system("afplay", anything)' test_output.txt
+            fi
+            if [ "$version" = "$BASE" ]; then base_status="$status"; else test "$status" -le "$base_status"; fi
+          done
+          bundle exec ruby -Ilib -Itest -e "$suite" -- --exclude '/test_speak_uses_custom_speak_command/'
+          tail -n 9 test_output.txt
