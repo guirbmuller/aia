@@ -25,7 +25,6 @@ require 'yaml'
 require 'date'
 
 require_relative 'config/model_spec'
-require_relative 'config/env_loader'
 require_relative 'config/mcp_parser'
 require_relative 'config/value_caster'
 
@@ -34,15 +33,7 @@ module AIA
   class Config < MywayConfig::Base
     config_name :aia
     env_prefix :aia
-    loader_options(aia_env: true)
     defaults_path File.expand_path('config/defaults.yml', __dir__)
-
-    Anyway.loaders.insert_after(:env, :aia_env, ConfigEnvLoader)
-
-    # Keep the standard env loader available for other Anyway configurations.
-    def self.configuration_sources
-      super || (Anyway.loaders.keys - [:env])
-    end
 
     # AIA is a CLI tool, not a Rails app -- no environment sections needed.
     class << self
@@ -324,6 +315,33 @@ module AIA
     end
 
     private
+
+    # Anyway Config has a shared loader registry. Use a filtered environment
+    # only for this load, at the same position as its standard env loader.
+    def load_from_sources(base_config, **opts)
+      env_prefix = opts.fetch(:env_prefix)
+      key = "#{env_prefix}_MCP_SERVERS"
+      ignored = ENV.keys.grep(/\A#{Regexp.escape(env_prefix)}_mcp_servers(?:__|\z)/i)
+      return super if ignored.empty?
+
+      sources = self.class.configuration_sources
+      Anyway.loaders.each do |id, loader|
+        next if sources && !sources.include?(id)
+
+        if id == :env && loader == Anyway::Loaders::Env
+          AIA.debug_warn("Ignoring #{key}. Set mcp_servers in a config file or use --mcp FILE.")
+          env = ENV.to_h.reject { |name, _| ignored.include?(name) }
+          values, trace = Anyway::Env.new(type_cast: Anyway::NoCast, env_container: env).fetch_with_trace(env_prefix)
+          Anyway::Tracing.current_trace&.merge!(trace)
+        else
+          loader = loader.new(**opts) if loader.is_a?(Class) && loader <= Anyway::Loaders::Base
+          values = loader.call(**opts)
+          reject_unknown_config_attributes!(values, source: id) if loader.is_a?(Anyway::Loaders::Base) && loader.schemaful?
+        end
+        Anyway::Utils.deep_merge!(base_config, values)
+      end
+      base_config
+    end
 
     # Keys that defaults.yml doesn't define — removed settings in an old
     # config file, or AIA_* variables for them — are ignored, so they
