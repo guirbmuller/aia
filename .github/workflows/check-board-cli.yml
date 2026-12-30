@@ -27,7 +27,12 @@ jobs:
             test/aia/spawn_handler_test.rb test/aia/robot_sync_test.rb
           tail -n 6 test_output.txt
           bundle exec ruby -Ilib -Itest test/aia/durable_memory_test.rb -n '/unavailable|unreachable|database|probe|load_error|broken|fails|failure|refused|not_usable|cannot|not_loaded|backend|not_reach/'
+          tail -n 6 test_output.txt
           grep -Eq '[1-9][0-9]* tests, [1-9][0-9]* assertions' test_output.txt
+          bundle exec ruby -Ilib -Itest test/aia/learnings_wiring_test.rb -n '/rebuild|specialist/'
+          tail -n 6 test_output.txt
+          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/config*_test.rb", "test/aia/config/*_test.rb"].sort.each { |f| require_relative f }'
+          tail -n 6 test_output.txt
       - name: Check versions and examples
         run: |
           for f in examples/{11,16,18,26,29,30}_*.sh; do bash -n "$f"; done
@@ -59,3 +64,12 @@ jobs:
           grep -q 'tests, .*assertions' /tmp/baseline.txt
           grep -q 'tests, .*assertions' /tmp/updated.txt
           test ! -s /tmp/new
+      - name: Exercise real HTM with a missing PostgreSQL socket
+        if: always()
+        shell: bash
+        run: |
+          t=$(mktemp -d)
+          export BUNDLE_GEMFILE="$t/Gemfile" BUNDLE_PATH="$t/bundle"
+          printf '%s\n' "source 'https://rubygems.org'" "gem 'robot_lab-durable', '0.6.1'" "gem 'htm', '0.3.0'" > "$BUNDLE_GEMFILE"
+          bundle install --jobs 4 --retry 2
+          bundle exec ruby -Ilib .github/check-durable.rb
