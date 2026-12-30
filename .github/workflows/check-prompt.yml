@@ -1,0 +1,101 @@
+name: Check list mode, tool filtering and chat exit codes
+on:
+  push:
+    branches: [checks/prompt-and-chat]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENAI_API_KEY: test-only-placeholder
+      OPENAI_API_BASE: http://127.0.0.1:1
+      BASE: 29fa7ad11478d8706fd9cd0ac31b4bbdfbf123b7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+      - run: bundle install --jobs 4 --retry 2
+      - name: Verify regressions on the base
+        run: |
+          git restore --source="$BASE" -- lib
+          trap 'git restore --source=HEAD -- lib' EXIT
+          cat >/tmp/check-chat.rb <<'RUBY'
+          require 'aia'
+          # Use the actual CLI and chat loop, with startup, the model and user input isolated.
+          AIA::CLIParser.define_singleton_method(:parse) { {} }
+          AIA::ConfigValidator.define_singleton_method(:tailor) { |_| nil }
+          AIA::PluginLoader.define_singleton_method(:load!) { |_| nil }
+          AIA::RobotFactory.define_singleton_method(:setup) { |_| nil }
+          [:log_startup, :start_plugin_monitor, :load_fzf_integration].each { |m| AIA.define_singleton_method(m) {} }
+          def AIA.start_session
+            ui = AIA::UIPresenter.allocate
+            def ui.display_chat_header; end
+            def ui.load_chat_history; end
+            chat = AIA::ChatLoop.allocate
+            chat.instance_variable_set(:@ui_presenter, ui)
+            chat.start(skip_context_files: true)
+          end
+          def Reline.readline(*)
+            case ENV.fetch('MODE')
+            when 'sigint'
+              Process.kill('INT', Process.pid)
+              sleep 0.1
+              raise 'no signal'
+            when 'interrupt' then raise Interrupt
+            when 'error' then raise IOError, 'input failed'
+            when 'eof' then nil
+            end
+          end
+          load 'bin/aia'
+          RUBY
+          cat >/tmp/check-chat.sh <<'SH'
+          set -e
+          for mode in sigint interrupt error eof; do
+            status=0
+            MODE=$mode bundle exec ruby -Ilib /tmp/check-chat.rb >/tmp/chat.log 2>&1 || status=$?
+            tail -n 10 /tmp/chat.log
+            echo "$1: $mode exited $status"
+            grep -q "Chat session ended." /tmp/chat.log
+            expected=0
+            if [ "$1" = patched ]; then
+              case "$mode" in sigint|interrupt) expected=130;; error) expected=1;; esac
+            fi
+            test "$status" = "$expected"
+            if [ "$mode" = error ]; then test "$(grep -c 'ChatLoop error: IOError: input failed' /tmp/chat.log)" = 1; fi
+          done
+          SH
+          bash /tmp/check-chat.sh base
+          for f in test/aia/config/validator_test.rb test/aia/tool_filter/tfidf_test.rb; do
+            if bundle exec ruby -Ilib -Itest "$f" --name '/test_list_roles_returns_while_stdin_pipe_is_open|test_scoring_failure_falls_back/'; then exit 1; fi
+            tail -n 22 test_output.txt
+            grep -Eq 'Timeout::Error|Expected \[\] to be nil' test_output.txt
+          done
+      - name: Exercise CLI exit status with isolated input
+        if: always()
+        run: bash /tmp/check-chat.sh patched
+      - name: Check listing with an open pipe
+        if: always()
+        run: |
+          trap 'tail -n 50 test_output.txt || true' EXIT
+          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/config*_test.rb", "test/aia/config/*_test.rb"].sort.each { |f| require_relative f }'
+          python3 - <<'PY'
+          import subprocess as s
+          with s.Popen(['bundle','exec','ruby','bin/aia','--list-roles'],stdin=s.PIPE) as p:
+              assert p.wait(timeout=20) == 0
+          PY
+      - name: Test tool filtering and streaming
+        if: always()
+        run: |
+          trap 'tail -n 50 test_output.txt || true' EXIT
+          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/tool_filter*_test.rb", "test/aia/tool_filter/*_test.rb", "test/aia/streaming_runner_test.rb"].sort.each { |f| require_relative f }'
+      - name: Test chat, session, UI and exit behavior
+        if: always()
+        run: |
+          trap 'tail -n 50 test_output.txt || true' EXIT
+          bundle exec ruby -Ilib -Itest -e 'Dir["test/aia/chat*_test.rb", "test/aia/session_test.rb", "test/aia/aia_test.rb", "test/aia/ui_presenter_test.rb"].sort.each { |f| require_relative f }'
