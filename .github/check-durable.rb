@@ -7,7 +7,8 @@ require 'aia/tool_loader'
 Dir.mktmpdir do |socket_dir|
   # An empty private Unix socket directory makes libpq fail immediately.
   # This cannot connect to a developer's local PostgreSQL instance.
-  ENV['HTM_DATABASE__URL'] = "postgresql:///aia_probe?host=#{socket_dir}"
+  ENV['PGHOST'] = socket_dir
+  ENV['HTM_DATABASE__URL'] = "postgresql:///htm_development?host=#{socket_dir}"
 
   warnings = []
   AIA::Extensions.notifier = ->(line) { warnings << line }
