@@ -25,6 +25,7 @@ require 'yaml'
 require 'date'
 
 require_relative 'config/model_spec'
+require_relative 'config/env_loader'
 require_relative 'config/mcp_parser'
 require_relative 'config/value_caster'
 
@@ -33,7 +34,15 @@ module AIA
   class Config < MywayConfig::Base
     config_name :aia
     env_prefix :aia
+    loader_options(aia_env: true)
     defaults_path File.expand_path('config/defaults.yml', __dir__)
+
+    Anyway.loaders.insert_after(:env, :aia_env, ConfigEnvLoader)
+
+    # Keep the standard env loader available for other Anyway configurations.
+    def self.configuration_sources
+      super || (Anyway.loaders.keys - [:env])
+    end
 
     # AIA is a CLI tool, not a Rails app -- no environment sections needed.
     class << self
